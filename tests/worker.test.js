@@ -62,12 +62,17 @@ test("bot dashboard login, server list, channels, messages and token lock", asyn
     const authorization = new Headers(init.headers).get("Authorization");
     calls.push({ path: url.pathname + url.search, method: init.method || "GET", authorization });
 
+    if (url.pathname === "/api/v10/users/@me" && authorization === "Bot a-different-valid-token") {
+      return discordResponse({ id: "other-bot", username: "OtherBot", bot: true });
+    }
+
     assert.equal(authorization, "Bot " + TEST_TOKEN);
 
     if (url.pathname === "/api/v10/users/@me") {
       return discordResponse({
         id: "bot-123",
         username: "TestBot",
+        avatar: "bot-avatar-hash",
         bot: true
       });
     }
@@ -123,7 +128,7 @@ test("bot dashboard login, server list, channels, messages and token lock", asyn
   assert.equal(connectResponse.status, 200);
   assert.deepEqual(await connectResponse.json(), {
     ok: true,
-    bot: { id: "bot-123", username: "TestBot", avatar: undefined }
+    bot: { id: "bot-123", username: "TestBot", avatar: "bot-avatar-hash" }
   });
 
   const cookie = connectResponse.headers.get("Set-Cookie");
