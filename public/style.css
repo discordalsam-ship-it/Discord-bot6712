@@ -72,3 +72,154 @@ button:disabled{opacity:.55;cursor:not-allowed!important}
 .logout{margin-top:24px;background:#da373c;color:white;border:0;border-radius:4px;padding:9px 12px;cursor:pointer;width:100%}
 @media(max-width:850px){.app{grid-template-columns:60px 205px minmax(260px,1fr)}.members{display:none}}
 @media(max-width:560px){.app{grid-template-columns:56px 160px minmax(220px,1fr)}.channels{font-size:12px}.server{width:40px;height:40px}}
+
+
+/* Discord-style independent scrolling: keep the app viewport fixed and
+   let the server rail, channel sidebar, chat history and info panel scroll. */
+html,
+body {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+body {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.app {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.servers,
+.channels,
+.chat,
+.members {
+  min-width: 0;
+  min-height: 0;
+}
+
+.servers {
+  flex: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #1a1b1e transparent;
+}
+
+#serverIcons {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+
+#serverIcons .server {
+  flex: 0 0 48px;
+}
+
+.channels {
+  overflow: hidden;
+}
+
+.channel-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #1a1b1e transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+#channelList {
+  min-height: 0;
+  padding-bottom: 16px;
+}
+
+#channelList .channel {
+  flex: 0 0 34px;
+}
+
+.chat {
+  overflow: hidden;
+}
+
+.messages {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #1a1b1e transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.messages > * {
+  flex-shrink: 0;
+}
+
+.composer {
+  flex: 0 0 auto;
+}
+
+.members {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #1a1b1e transparent;
+}
+
+.servers::-webkit-scrollbar,
+.channel-scroll::-webkit-scrollbar,
+.messages::-webkit-scrollbar,
+.members::-webkit-scrollbar {
+  width: 8px;
+}
+
+.servers::-webkit-scrollbar-thumb,
+.channel-scroll::-webkit-scrollbar-thumb,
+.messages::-webkit-scrollbar-thumb,
+.members::-webkit-scrollbar-thumb {
+  background: #1a1b1e;
+  border-radius: 8px;
+}
+
+.servers::-webkit-scrollbar-track,
+.channel-scroll::-webkit-scrollbar-track,
+.messages::-webkit-scrollbar-track,
+.members::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (max-width: 850px) {
+  .app {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .channel-scroll {
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+
+  .messages {
+    padding-bottom: 14px;
+  }
+
+  .composer {
+    margin-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+}
