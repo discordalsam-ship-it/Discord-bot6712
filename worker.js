@@ -24,7 +24,7 @@ function b64url(bytes){
 async function signSession(env){
  const exp=Date.now()+7*24*60*60*1000;
  const payload=String(exp);
- const secret=Uint8Array.from(atob(env.BRIDGE_SECRET),c=>c.charCodeAt(0));
+ const secret=Uint8Array.from(atob(env.ENCRYPTION_KEY),c=>c.charCodeAt(0));
  const key=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  const sig=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(payload));
  return payload+"."+b64url(sig);
@@ -35,7 +35,7 @@ async function validSession(req,env){
  if(!value)return false;
  const [payload,sig]=value.split(".");
  if(!payload||!sig||!/^\d+$/.test(payload)||Number(payload)<Date.now())return false;
- const secret=Uint8Array.from(atob(env.BRIDGE_SECRET),c=>c.charCodeAt(0));
+ const secret=Uint8Array.from(atob(env.ENCRYPTION_KEY),c=>c.charCodeAt(0));
  const key=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["verify"]);
  const raw=Uint8Array.from(atob(sig.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-sig.length%4)%4)),c=>c.charCodeAt(0));
  return crypto.subtle.verify("HMAC",key,raw,new TextEncoder().encode(payload));
