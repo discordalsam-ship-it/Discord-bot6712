@@ -8,7 +8,7 @@
     "deploy": "wrangler deploy",
     "db:init": "wrangler d1 execute sharkdev-discord-dashboard --remote --file=schema.sql",
     "check": "node --check worker.js && node --check app.js && node --check public/app.js",
-    "test": "npm run check"
+    "test": "npm run check && node --test"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
