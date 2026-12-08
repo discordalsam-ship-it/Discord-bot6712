@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SHARKDEV Discord Dashboard</title>
-  <link rel="stylesheet" href="/style.css?v=20261208-scrollfix">
+  <link rel="stylesheet" href="/style.css?v=multi-bot-4">
 </head>
 <body>
   <div id="login" class="login-wrap">
     <div class="login-card">
       <div class="brand-mark">S</div>
       <h1>Connect your bot</h1>
-      <p>Use your Discord bot token to open the dashboard.</p>
+      <p>Sign in with one of your connected Discord bots.</p>
       <label for="botToken">Discord bot token</label>
       <input id="botToken" type="password" autocomplete="off" placeholder="Paste your bot token">
       <button id="connect" type="button">Connect to Discord</button>
       <div id="loginError" class="error" role="alert"></div>
-      <small>Your token is sent to your Cloudflare Worker and encrypted before storage. Never share your token with anyone.</small>
+      <small>Your token is encrypted before storage. Never share your token with anyone.</small>
     </div>
   </div>
 
@@ -68,15 +68,29 @@
     <aside class="members">
       <div class="members-title">BOT CONNECTION</div>
       <div class="connection"><span class="online-dot"></span><b>Connected</b></div>
+
+      <div class="members-title">BOT ACCOUNTS</div>
+      <select id="accountSwitcher" class="account-switcher" aria-label="Select bot account"></select>
+      <div id="accountCount" class="muted account-count">1 / 4 connected</div>
+      <button id="addBotToggle" class="refresh-button add-account-button" type="button">+ Add bot account</button>
+
+      <div id="addBotPanel" class="add-bot-panel hidden">
+        <label for="additionalBotToken">New bot token</label>
+        <input id="additionalBotToken" type="password" autocomplete="off" placeholder="Paste another bot token">
+        <button id="addBotConnect" class="refresh-button" type="button">Add account</button>
+        <button id="addBotCancel" class="cancel-button" type="button">Cancel</button>
+        <p id="addBotError" class="error" role="alert"></p>
+      </div>
+
       <div class="members-title">SERVER INFO</div>
       <p class="muted" id="serverInfo">Loading bot information…</p>
       <button id="refreshServers" class="refresh-button" type="button">Refresh servers</button>
       <div class="members-title">ABOUT</div>
-      <p class="muted">Servers and channels are loaded directly from Discord using this bot's access. Reading and sending messages requires channel permissions.</p>
+      <p class="muted">Switch between up to four bot accounts. Each bot only sees servers and channels it has access to.</p>
       <button id="logout" class="logout" type="button">Disconnect dashboard</button>
     </aside>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=multi-bot-4"></script>
 </body>
 </html>
