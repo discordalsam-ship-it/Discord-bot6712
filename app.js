@@ -1,5 +1,8 @@
 const $ = id => document.getElementById(id);
+const ACTIVE_BOT_KEY = "sharkdev_active_bot_id";
 
+let botAccounts = [];
+let activeBotId = localStorage.getItem(ACTIVE_BOT_KEY);
 let guilds = [];
 let currentGuild = null;
 let currentChannel = null;
@@ -8,13 +11,17 @@ let guildPoll = null;
 let guildRefreshPromise = null;
 
 async function api(path, options = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {})
+  };
+
+  if (activeBotId) headers["X-Bot-Account"] = activeBotId;
+
   const response = await fetch("/api" + path, {
     ...options,
     credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {})
-    }
+    headers
   });
 
   const raw = await response.text();
@@ -23,13 +30,14 @@ async function api(path, options = {}) {
   try {
     data = raw ? JSON.parse(raw) : {};
   } catch {
-    throw new Error("The dashboard received an invalid response from Cloudflare.");
+    throw new Error("Cloudflare returned an invalid response.");
   }
 
   if (!response.ok) {
     const error = new Error(data.error || "Request failed");
     error.status = response.status;
-    error.code = data.code;
+    error.discordStatus = data.discordStatus || null;
+    error.discordCode = data.discordCode || null;
     throw error;
   }
 
@@ -44,13 +52,11 @@ $("botToken").addEventListener("keydown", event => {
 async function connectBot() {
   const token = $("botToken").value.trim();
   if (!token) {
-    $("loginError").textContent = "Paste your Discord bot token first.";
+    $("loginError").textContent = "Paste a Discord bot token first.";
     return;
   }
 
-  $("connect").disabled = true;
-  $("connect").textContent = "Connecting…";
-  $("loginError").textContent = "";
+  setButtonBusy($("connect"), true, "Connecting…");
 
   try {
     const data = await api("/connect", {
@@ -59,47 +65,153 @@ async function connectBot() {
     });
 
     $("botToken").value = "";
-    await startDashboard(data.bot);
+    activeBotId = data.bot.id;
+    saveActiveBot();
+    await startDashboard(data.bot, data.accounts || []);
   } catch (error) {
     $("loginError").textContent = error.message;
   } finally {
-    $("connect").disabled = false;
-    $("connect").textContent = "Connect to Discord";
+    setButtonBusy($("connect"), false, "Connect to Discord");
   }
 }
 
-async function startDashboard(bot) {
+function setButtonBusy(button, busy, label) {
+  button.disabled = busy;
+  button.textContent = label;
+}
+
+function saveActiveBot() {
+  if (activeBotId) localStorage.setItem(ACTIVE_BOT_KEY, activeBotId);
+  else localStorage.removeItem(ACTIVE_BOT_KEY);
+}
+
+async function startDashboard(bot, accounts = []) {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   $("botName").textContent = bot.username || "Discord bot";
   $("serverName").textContent = "Select a server";
-  $("serverInfo").textContent = "Loading servers from Discord…";
   $("channelList").textContent = "Select a server to load its channels.";
 
+  updateAccountSwitcher(accounts, bot.id);
   await refreshGuilds();
 
   clearInterval(guildPoll);
   guildPoll = setInterval(refreshGuilds, 30000);
 }
 
+function updateAccountSwitcher(accounts, preferredId = activeBotId) {
+  botAccounts = Array.isArray(accounts) ? accounts : [];
+  const select = $("accountSwitcher");
+  select.innerHTML = "";
+
+  botAccounts.forEach(account => {
+    const option = document.createElement("option");
+    option.value = account.bot_id;
+    option.textContent = account.username || account.bot_id;
+    select.append(option);
+  });
+
+  if (botAccounts.length) {
+    const exists = botAccounts.some(account => account.bot_id === preferredId);
+    activeBotId = exists ? preferredId : botAccounts[0].bot_id;
+    select.value = activeBotId;
+    saveActiveBot();
+  }
+
+  $("accountCount").textContent = botAccounts.length + " / 4 connected";
+  $("addBotToggle").disabled = botAccounts.length >= 4;
+  $("addBotToggle").textContent = botAccounts.length >= 4
+    ? "4 accounts connected"
+    : "+ Add bot account";
+}
+
+$("accountSwitcher").addEventListener("change", switchBotAccount);
+
+async function switchBotAccount() {
+  const selectedId = $("accountSwitcher").value;
+  if (!selectedId || selectedId === activeBotId) return;
+
+  activeBotId = selectedId;
+  saveActiveBot();
+
+  currentGuild = null;
+  currentChannel = null;
+  clearInterval(messagePoll);
+
+  $("serverName").textContent = "Loading account…";
+  $("channelList").textContent = "Select a server to load its channels.";
+  $("welcome").classList.remove("hidden");
+  $("messages").classList.add("hidden");
+  $("composer").classList.add("hidden");
+  $("serverIcons").innerHTML = "";
+  $("serverInfo").textContent = "Switching bot account…";
+
+  try {
+    const data = await api("/status");
+    $("botName").textContent = data.bot.username || "Discord bot";
+    updateAccountSwitcher(data.accounts || botAccounts, data.bot.id);
+    await refreshGuilds();
+  } catch (error) {
+    $("serverInfo").textContent = "Could not switch account: " + error.message;
+  }
+}
+
+$("addBotToggle").addEventListener("click", () => {
+  const panel = $("addBotPanel");
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) $("additionalBotToken").focus();
+});
+
+$("addBotCancel").addEventListener("click", closeAddBotPanel);
+$("addBotConnect").addEventListener("click", addBotAccount);
+$("additionalBotToken").addEventListener("keydown", event => {
+  if (event.key === "Enter") addBotAccount();
+});
+
+function closeAddBotPanel() {
+  $("additionalBotToken").value = "";
+  $("addBotError").textContent = "";
+  $("addBotPanel").classList.add("hidden");
+}
+
+async function addBotAccount() {
+  const token = $("additionalBotToken").value.trim();
+  if (!token) {
+    $("addBotError").textContent = "Paste the new bot token first.";
+    return;
+  }
+
+  setButtonBusy($("addBotConnect"), true, "Adding account…");
+
+  try {
+    const data = await api("/connect", {
+      method: "POST",
+      body: JSON.stringify({ botToken: token })
+    });
+
+    $("additionalBotToken").value = "";
+    closeAddBotPanel();
+    activeBotId = data.bot.id;
+    saveActiveBot();
+    await startDashboard(data.bot, data.accounts || []);
+  } catch (error) {
+    $("addBotError").textContent = error.message;
+  } finally {
+    setButtonBusy($("addBotConnect"), false, "Add account");
+  }
+}
+
 async function refreshGuilds() {
   if (guildRefreshPromise) return guildRefreshPromise;
 
   guildRefreshPromise = (async () => {
-    const button = $("refreshServers");
-    if (button) {
-      button.disabled = true;
-      button.textContent = "Refreshing…";
-    }
-
-    $("serverInfo").textContent = "Loading the bot's servers from Discord…";
+    $("refreshServers").disabled = true;
+    $("refreshServers").textContent = "Refreshing…";
+    $("serverInfo").textContent = "Loading servers for " + ( $("botName").textContent || "this bot") + "…";
 
     try {
       const result = await api("/guilds");
-
-      if (!Array.isArray(result)) {
-        throw new Error("Discord returned an unexpected server list.");
-      }
+      if (!Array.isArray(result)) throw new Error("Discord returned an unexpected server list.");
 
       guilds = result;
       renderGuilds();
@@ -112,7 +224,7 @@ async function refreshGuilds() {
         currentGuild = null;
         currentChannel = null;
         $("serverName").textContent = "Select a server";
-        $("channelList").textContent = "This bot is no longer in the selected server.";
+        $("channelList").textContent = "The selected server is no longer available to this bot.";
         clearInterval(messagePoll);
       }
     } catch (error) {
@@ -120,15 +232,14 @@ async function refreshGuilds() {
       $("serverIcons").innerHTML = "";
       const message = document.createElement("div");
       message.className = "empty-servers error-text";
-      message.textContent = error.status
-        ? "Discord API error " + error.status + ": " + error.message
+      message.textContent = error.discordStatus
+        ? "Discord API " + error.discordStatus + ": " + error.message +
+          (error.discordCode ? " (code " + error.discordCode + ")" : "")
         : error.message;
       $("serverIcons").append(message);
     } finally {
-      if (button) {
-        button.disabled = false;
-        button.textContent = "Refresh servers";
-      }
+      $("refreshServers").disabled = false;
+      $("refreshServers").textContent = "Refresh servers";
       guildRefreshPromise = null;
     }
   })();
@@ -154,12 +265,17 @@ function renderGuilds() {
     element.className = "server";
     element.title = guild.name || "Unnamed server";
     element.setAttribute("aria-label", guild.name || "Unnamed server");
-    element.textContent = (guild.name || "?").slice(0, 1).toUpperCase();
 
-    if (currentGuild && currentGuild.id === guild.id) {
-      element.classList.add("selected");
+    if (guild.icon) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.src = "https://cdn.discordapp.com/icons/" + guild.id + "/" + guild.icon + ".png?size=96";
+      element.append(image);
+    } else {
+      element.textContent = (guild.name || "?").slice(0, 1).toUpperCase();
     }
 
+    if (currentGuild && currentGuild.id === guild.id) element.classList.add("selected");
     element.addEventListener("click", () => openGuild(guild));
     container.append(element);
   });
@@ -186,7 +302,7 @@ async function openGuild(guild) {
     if (!Array.isArray(channels)) throw new Error("Discord returned an unexpected channel list.");
 
     renderChannels(channels);
-    $("serverInfo").textContent = guild.name + " · " + channels.length + " channels returned by Discord.";
+    $("serverInfo").textContent = guild.name + " · " + channels.length + " channels returned.";
   } catch (error) {
     $("serverInfo").textContent = "Could not load channels: " + error.message;
     $("channelList").textContent = error.message;
@@ -197,21 +313,18 @@ function renderChannels(channels) {
   const container = $("channelList");
   container.innerHTML = "";
 
-  const visibleTypes = new Set([0, 5, 10, 11, 12, 15]);
   const categories = channels
     .filter(channel => channel.type === 4)
     .sort((a, b) => (a.position || 0) - (b.position || 0));
 
   const textChannels = channels
-    .filter(channel => visibleTypes.has(channel.type))
+    .filter(channel => [0, 5, 10, 11, 12, 15].includes(channel.type))
     .sort((a, b) => (a.position || 0) - (b.position || 0));
 
   if (!textChannels.length) {
-    container.textContent = "No text channels were returned. Check the bot's server access.";
+    container.textContent = "No text channels were returned. Check the bot's channel permissions.";
     return;
   }
-
-  const categoryIds = new Set(categories.map(category => category.id));
 
   function addChannel(channel) {
     const element = document.createElement("button");
@@ -231,6 +344,7 @@ function renderChannels(channels) {
     container.append(element);
   }
 
+  const categoryIds = new Set(categories.map(category => category.id));
   const ungrouped = textChannels.filter(channel => !channel.parent_id || !categoryIds.has(channel.parent_id));
 
   categories.forEach(category => {
@@ -254,9 +368,7 @@ function renderChannels(channels) {
     ungrouped.forEach(addChannel);
   }
 
-  if (!container.children.length) {
-    textChannels.forEach(addChannel);
-  }
+  if (!container.children.length) textChannels.forEach(addChannel);
 }
 
 async function openChannel(id, name, element) {
@@ -268,9 +380,7 @@ async function openChannel(id, name, element) {
   $("composer").classList.remove("hidden");
   $("messageInput").placeholder = "Message #" + name;
 
-  document.querySelectorAll("#channelList .channel").forEach(item => {
-    item.classList.remove("active");
-  });
+  document.querySelectorAll("#channelList .channel").forEach(item => item.classList.remove("active"));
   if (element) element.classList.add("active");
 
   await loadMessages();
@@ -323,11 +433,11 @@ async function loadMessages() {
 
       header.append(username, time);
 
-      const content = document.createElement("div");
-      content.className = "message-content";
-      content.textContent = message.content || (message.attachments?.length ? "[Attachment]" : "[No text content]");
+      const messageContent = document.createElement("div");
+      messageContent.className = "message-content";
+      messageContent.textContent = message.content || (message.attachments?.length ? "[Attachment]" : "[No text content]");
 
-      body.append(header, content);
+      body.append(header, messageContent);
 
       (message.attachments || []).forEach(attachment => {
         if (!attachment.url) return;
@@ -403,8 +513,20 @@ window.addEventListener("beforeunload", () => {
 
 (async () => {
   try {
-    const data = await api("/status");
-    await startDashboard(data.bot);
+    let data;
+
+    try {
+      data = await api("/status");
+    } catch (firstError) {
+      if (!activeBotId) throw firstError;
+      activeBotId = null;
+      saveActiveBot();
+      data = await api("/status");
+    }
+
+    activeBotId = data.bot.id;
+    saveActiveBot();
+    await startDashboard(data.bot, data.accounts || []);
   } catch {
     // No active session: keep the token login screen visible.
   }
