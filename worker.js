@@ -458,6 +458,25 @@ export default {
         return json(accounts);
       }
 
+      const deleteAccountMatch = path.match(/^\/api\/accounts\/(\d+)$/);
+      if (deleteAccountMatch && req.method === "DELETE") {
+        if (!(await validSession(req, env))) throw new Error("Unauthorized");
+        await ensureBotAccounts(env);
+        const accountCount = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM bot_accounts"
+        ).first();
+
+        if ((accountCount?.count || 0) <= 1) {
+          return json({ error: "Keep at least one bot account connected so you can sign in again." }, 400);
+        }
+
+        await env.DB.prepare(
+          "DELETE FROM bot_accounts WHERE bot_id=?"
+        ).bind(deleteAccountMatch[1]).run();
+
+        return json({ ok: true, accounts: await listBotAccounts(env) });
+      }
+
       const selectedBot = await getSelectedBotRow(req, env);
       const token = await crypt("", env.ENCRYPTION_KEY, "decrypt", selectedBot.token_enc);
 
