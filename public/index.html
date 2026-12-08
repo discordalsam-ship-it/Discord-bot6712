@@ -1,17 +1,82 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Discord — SHARKDEV Dashboard</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SHARKDEV Discord Dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
 <body>
-<div id="login" class="login-wrap"><div class="login-card"><div class="brand-mark">S</div><h1>Connect your bot</h1><p>Connect using your Discord bot token.</p><label>Discord bot token</label><input id="botToken" type="password" placeholder="Paste your bot token"><button id="connect">Connect to Discord</button><div id="loginError" class="error"></div><small>Your token is sent to your Cloudflare Worker and encrypted before storage. Never share your bot token.</small></div></div>
-<div id="app" class="app hidden">
- <aside class="servers"><div class="server selected" title="Home">S</div><div class="server-sep"></div><div id="serverIcons"></div><div class="server add">+</div></aside>
- <aside class="channels"><div class="server-head"><span id="serverName">Direct Messages</span><span>⌄</span></div><div class="channel-scroll">
-  <div class="section-title">DIRECT MESSAGES</div><div id="dmList"></div>
-  <div class="section-title">TEXT CHANNELS</div><div id="channelList"></div>
- </div><div class="profile"><div class="avatar bot-avatar">S</div><div class="profile-text"><b id="botName">SHARKDEV BOT</b><small>BOT ACCOUNT</small></div><span class="online-dot"></span></div></aside>
- <main class="chat"><header class="chat-head"><span class="hash">#</span><b id="channelName">Select a channel</b><div class="head-spacer"></div><span class="head-icon">⌕</span><span class="head-icon">▤</span><span class="head-icon">ⓘ</span></header>
- <section id="welcome" class="welcome"><div class="welcome-icon">#</div><h2>Welcome to your Discord dashboard</h2><p>Choose a server and channel to view messages.</p></section>
- <section id="messages" class="messages hidden"></section>
- <form id="composer" class="composer hidden"><span class="plus">+</span><input id="messageInput" autocomplete="off" placeholder="Message #channel"><button type="submit">➤</button></form>
- </main>
- <aside class="members"><div class="members-title">BOT CONNECTION</div><div class="connection"><span class="online-dot"></span><b>Connected</b></div><div class="members-title">SERVER INFO</div><p class="muted" id="serverInfo">Select a server</p><div class="members-title">ABOUT</div><p class="muted">This dashboard uses the Discord Bot API. You can only see servers and channels your bot can access.</p><button id="logout" class="logout">Disconnect dashboard</button></aside>
-</div><script src="/app.js"></script></body></html>
+  <div id="login" class="login-wrap">
+    <div class="login-card">
+      <div class="brand-mark">S</div>
+      <h1>Connect your bot</h1>
+      <p>Use your Discord bot token to open the dashboard.</p>
+      <label for="botToken">Discord bot token</label>
+      <input id="botToken" type="password" autocomplete="off" placeholder="Paste your bot token">
+      <button id="connect" type="button">Connect to Discord</button>
+      <div id="loginError" class="error" role="alert"></div>
+      <small>Your token is sent to your Cloudflare Worker and encrypted before storage. Never share your token with anyone.</small>
+    </div>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside class="servers">
+      <div class="server selected home-server" title="Home">S</div>
+      <div class="server-sep"></div>
+      <div id="serverIcons" aria-label="Discord servers"></div>
+    </aside>
+
+    <aside class="channels">
+      <div class="server-head">
+        <span id="serverName">Select a server</span>
+        <span>⌄</span>
+      </div>
+      <div class="channel-scroll">
+        <div class="section-title">TEXT CHANNELS</div>
+        <div id="channelList">Select a server to load its channels.</div>
+      </div>
+      <div class="profile">
+        <div class="avatar bot-avatar">S</div>
+        <div class="profile-text">
+          <b id="botName">SHARKDEV BOT</b>
+          <small>BOT ACCOUNT</small>
+        </div>
+        <span class="online-dot"></span>
+      </div>
+    </aside>
+
+    <main class="chat">
+      <header class="chat-head">
+        <span class="hash">#</span>
+        <b id="channelName">Select a channel</b>
+        <div class="head-spacer"></div>
+      </header>
+      <section id="welcome" class="welcome">
+        <div class="welcome-icon">#</div>
+        <h2>Welcome to your Discord dashboard</h2>
+        <p>Choose a server and channel to view messages.</p>
+      </section>
+      <section id="messages" class="messages hidden" aria-live="polite"></section>
+      <form id="composer" class="composer hidden">
+        <span class="plus">+</span>
+        <input id="messageInput" maxlength="2000" autocomplete="off" placeholder="Message #channel">
+        <button type="submit" aria-label="Send message">➤</button>
+      </form>
+    </main>
+
+    <aside class="members">
+      <div class="members-title">BOT CONNECTION</div>
+      <div class="connection"><span class="online-dot"></span><b>Connected</b></div>
+      <div class="members-title">SERVER INFO</div>
+      <p class="muted" id="serverInfo">Loading bot information…</p>
+      <button id="refreshServers" class="refresh-button" type="button">Refresh servers</button>
+      <div class="members-title">ABOUT</div>
+      <p class="muted">Servers and channels are loaded directly from Discord using this bot's access. Reading and sending messages requires channel permissions.</p>
+      <button id="logout" class="logout" type="button">Disconnect dashboard</button>
+    </aside>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
