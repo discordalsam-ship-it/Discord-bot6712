@@ -2,9 +2,18 @@ CREATE TABLE IF NOT EXISTS settings (
  id INTEGER PRIMARY KEY CHECK (id = 1),
  token_enc TEXT NOT NULL
 );
+
 CREATE TABLE IF NOT EXISTS guilds (
  id TEXT PRIMARY KEY,
  name TEXT NOT NULL,
  icon TEXT,
  member_count INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS bot_accounts (
+ bot_id TEXT PRIMARY KEY,
+ username TEXT NOT NULL,
+ avatar TEXT,
+ token_enc TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
