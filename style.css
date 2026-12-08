@@ -307,3 +307,21 @@ body {
   object-fit:cover;
   border-radius:inherit;
 }
+
+.remove-account-button {
+  width:100%;
+  margin:0 0 12px;
+  padding:8px 10px;
+  border:1px solid #55363a;
+  border-radius:4px;
+  background:#352629;
+  color:#f2a0a5;
+  cursor:pointer;
+}
+.remove-account-button:hover:not(:disabled) {
+  background:#4a2d31;
+}
+.remove-account-button:disabled {
+  opacity:.45;
+  cursor:not-allowed;
+}
