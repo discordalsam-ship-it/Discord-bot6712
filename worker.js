@@ -116,10 +116,79 @@ async function validSession(req, env) {
   } catch { return false; }
 }
 
-async function getBotToken(req, env) {
+async function ensureBotAccounts(env) {
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS bot_accounts (
+      bot_id TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      avatar TEXT,
+      token_enc TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `).run();
+
+  const count = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM bot_accounts"
+  ).first();
+
+  // Migrate the original single-bot installation without deleting its
+  // encrypted settings row or requiring the owner to reconnect.
+  if ((count?.count || 0) === 0) {
+    const legacy = await env.DB.prepare(
+      "SELECT token_enc FROM settings WHERE id=1"
+    ).first();
+
+    if (legacy?.token_enc) {
+      const legacyToken = await crypt("", env.ENCRYPTION_KEY, "decrypt", legacy.token_enc);
+      const me = await discord("/users/@me", legacyToken);
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO bot_accounts(bot_id,username,avatar,token_enc) VALUES(?,?,?,?)"
+      ).bind(
+        me.id,
+        me.username || "Discord bot",
+        me.avatar || null,
+        legacy.token_enc
+      ).run();
+    }
+  }
+}
+
+async function listBotAccounts(env) {
+  await ensureBotAccounts(env);
+  const { results = [] } = await env.DB.prepare(
+    "SELECT bot_id,username,avatar,created_at FROM bot_accounts ORDER BY created_at,bot_id"
+  ).all();
+  return results;
+}
+
+async function getSelectedBotRow(req, env) {
   if (!(await validSession(req, env))) throw new Error("Unauthorized");
-  const row = await env.DB.prepare("SELECT token_enc FROM settings WHERE id=1").first();
-  if (!row) throw new Error("Connect your bot first");
+  await ensureBotAccounts(env);
+
+  const selectedId = req.headers.get("X-Bot-Account");
+  let row;
+
+  if (selectedId) {
+    row = await env.DB.prepare(
+      "SELECT bot_id,username,avatar,token_enc FROM bot_accounts WHERE bot_id=?"
+    ).bind(selectedId).first();
+  } else {
+    row = await env.DB.prepare(
+      "SELECT bot_id,username,avatar,token_enc FROM bot_accounts ORDER BY created_at,bot_id LIMIT 1"
+    ).first();
+  }
+
+  if (!row) {
+    const error = new Error("No connected bot accounts were found. Connect a bot again.");
+    error.httpStatus = 404;
+    throw error;
+  }
+
+  return row;
+}
+
+async function getBotToken(req, env) {
+  const row = await getSelectedBotRow(req, env);
   return crypt("", env.ENCRYPTION_KEY, "decrypt", row.token_enc);
 }
 
@@ -322,34 +391,49 @@ export default {
       if (path === "/api/connect" && req.method === "POST") {
         const { botToken } = await req.json();
         if (!botToken?.trim()) return json({ error: "Enter a bot token" }, 400);
+
         const cleanToken = botToken.trim();
         const me = await discord("/users/@me", cleanToken);
 
-        // Pair this dashboard to its first bot token. Without a separate
-        // dashboard password, this prevents a stranger from replacing it
-        // with a different valid bot token.
+        await ensureBotAccounts(env);
+
         const existing = await env.DB.prepare(
-          "SELECT token_enc FROM settings WHERE id=1"
-        ).first();
+          "SELECT bot_id FROM bot_accounts WHERE bot_id=?"
+        ).bind(me.id).first();
 
         if (existing) {
-          const savedToken = await crypt("", env.ENCRYPTION_KEY, "decrypt", existing.token_enc);
-          if (savedToken !== cleanToken) {
-            return json({
-              error: "This dashboard is already paired with another bot. To replace it, remove the existing settings row from the D1 database first."
-            }, 403);
-          }
-        } else {
+          // Reconnecting the same bot also supports rotating its token.
           const encrypted = await crypt(cleanToken, env.ENCRYPTION_KEY);
           await env.DB.prepare(
-            "INSERT INTO settings(id,token_enc) VALUES(1,?)"
-          ).bind(encrypted).run();
+            "UPDATE bot_accounts SET username=?,avatar=?,token_enc=? WHERE bot_id=?"
+          ).bind(me.username || "Discord bot", me.avatar || null, encrypted, me.id).run();
+        } else {
+          const authenticated = await validSession(req, env);
+          const accounts = await listBotAccounts(env);
+
+          if (accounts.length > 0 && !authenticated) {
+            return json({
+              error: "First sign in with one of the bots already connected to this dashboard. Then use Add bot account to connect another."
+            }, 401);
+          }
+
+          if (accounts.length >= 4) {
+            return json({ error: "This dashboard supports up to 4 bot accounts. Remove one before adding another." }, 400);
+          }
+
+          const encrypted = await crypt(cleanToken, env.ENCRYPTION_KEY);
+          await env.DB.prepare(
+            "INSERT INTO bot_accounts(bot_id,username,avatar,token_enc) VALUES(?,?,?,?)"
+          ).bind(me.id, me.username || "Discord bot", me.avatar || null, encrypted).run();
         }
 
         const session = await signSession(env);
+        const accounts = await listBotAccounts(env);
+
         return new Response(JSON.stringify({
           ok: true,
-          bot: { id: me.id, username: me.username, avatar: me.avatar }
+          bot: { id: me.id, username: me.username, avatar: me.avatar },
+          accounts
         }), {
           headers: {
             "Content-Type": "application/json",
@@ -368,7 +452,14 @@ export default {
         });
       }
 
-      const token = await getBotToken(req, env);
+      if (path === "/api/accounts" && req.method === "GET") {
+        if (!(await validSession(req, env))) throw new Error("Unauthorized");
+        const accounts = await listBotAccounts(env);
+        return json(accounts);
+      }
+
+      const selectedBot = await getSelectedBotRow(req, env);
+      const token = await crypt("", env.ENCRYPTION_KEY, "decrypt", selectedBot.token_enc);
 
       if (path === "/api/gateway/start" && req.method === "POST") {
         const id = env.GATEWAY.idFromName("main");
@@ -394,7 +485,15 @@ export default {
         });
       }
 
-      if (path === "/api/status") return json({ ok: true, bot: await discord("/users/@me", token) });
+      if (path === "/api/status") {
+        const bot = await discord("/users/@me", token);
+        const accounts = await listBotAccounts(env);
+        return json({
+          ok: true,
+          bot: { id: bot.id, username: bot.username, avatar: bot.avatar },
+          accounts
+        });
+      }
 
       if (path === "/api/guilds") {
         // Fetch the bot's real current server list from Discord, rather than
@@ -427,7 +526,7 @@ export default {
 
       return json({ error: "API route not found" }, 404);
     } catch (error) {
-      const status = error.discordStatus || (error.message === "Unauthorized" ? 401 : 400);
+      const status = error.discordStatus || error.httpStatus || (error.message === "Unauthorized" ? 401 : 400);
       return json({
         error: error.message || "Server error",
         discordStatus: error.discordStatus || null,
