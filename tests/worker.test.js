@@ -79,18 +79,18 @@ test("bot dashboard login, server list, channels, messages and token lock", asyn
 
     if (url.pathname === "/api/v10/users/@me/guilds") {
       return discordResponse([
-        { id: "guild-1", name: "SoulForge", icon: null },
-        { id: "guild-2", name: "Test Server", icon: "icon-hash" }
+        { id: "123456789012345678", name: "SoulForge", icon: null },
+        { id: "123456789012345679", name: "Test Server", icon: "icon-hash" }
       ]);
     }
 
-    if (url.pathname === "/api/v10/guilds/guild-1/channels") {
+    if (url.pathname === "/api/v10/guilds/123456789012345678/channels") {
       return discordResponse([
-        { id: "channel-1", name: "general", type: 0, position: 0 }
+        { id: "223456789012345678", name: "general", type: 0, position: 0 }
       ]);
     }
 
-    if (url.pathname === "/api/v10/channels/channel-1/messages" && (init.method || "GET") === "GET") {
+    if (url.pathname === "/api/v10/channels/223456789012345678/messages" && (init.method || "GET") === "GET") {
       return discordResponse([
         {
           id: "message-1",
@@ -102,7 +102,7 @@ test("bot dashboard login, server list, channels, messages and token lock", asyn
       ]);
     }
 
-    if (url.pathname === "/api/v10/channels/channel-1/messages" && init.method === "POST") {
+    if (url.pathname === "/api/v10/channels/223456789012345678/messages" && init.method === "POST") {
       return discordResponse({
         id: "message-2",
         content: JSON.parse(init.body).content,
@@ -150,19 +150,19 @@ test("bot dashboard login, server list, channels, messages and token lock", asyn
     "Test Server"
   ]);
 
-  const channelResponse = await worker.fetch(new Request("https://dashboard.test/api/guilds/guild-1/channels", {
+  const channelResponse = await worker.fetch(new Request("https://dashboard.test/api/guilds/123456789012345678/channels", {
     headers: { Cookie: sessionCookie }
   }), env);
   assert.equal(channelResponse.status, 200);
   assert.equal((await channelResponse.json())[0].name, "general");
 
-  const messagesResponse = await worker.fetch(new Request("https://dashboard.test/api/channels/channel-1/messages?limit=60", {
+  const messagesResponse = await worker.fetch(new Request("https://dashboard.test/api/channels/223456789012345678/messages?limit=60", {
     headers: { Cookie: sessionCookie }
   }), env);
   assert.equal(messagesResponse.status, 200);
   assert.equal((await messagesResponse.json())[0].content, "Hello from test");
 
-  const sendResponse = await worker.fetch(new Request("https://dashboard.test/api/channels/channel-1/messages", {
+  const sendResponse = await worker.fetch(new Request("https://dashboard.test/api/channels/223456789012345678/messages", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
