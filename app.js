@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let guilds = [], currentGuild = null, currentChannel = null, poll = null, guildPoll = null, channels = [];
+let guilds = [], currentGuild = null, currentChannel = null, poll = null, guildPoll = null, gatewayPoll = null, channels = [];
 
 async function api(path, options = {}) {
   const response = await fetch("/api" + path, {
@@ -44,9 +44,23 @@ async function start(bot) {
   }
 
   await refreshGuilds();
+  await refreshGatewayStatus();
   clearInterval(guildPoll);
+  clearInterval(gatewayPoll);
   guildPoll = setInterval(refreshGuilds, 5000);
+  gatewayPoll = setInterval(refreshGatewayStatus, 5000);
   renderDMs();
+}
+
+async function refreshGatewayStatus() {
+  try {
+    const status = await api("/gateway/status");
+    const state = status.connected ? "Gateway connected" : "Gateway disconnected";
+    $("serverInfo").textContent = state + " · " + status.guildCount + " servers received" +
+      (status.sessionReady ? "" : " · waiting for Discord READY");
+  } catch (error) {
+    $("serverInfo").textContent = "Gateway status error: " + error.message;
+  }
 }
 
 async function refreshGuilds() {
