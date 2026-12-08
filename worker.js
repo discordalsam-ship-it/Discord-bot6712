@@ -1,105 +1,372 @@
-const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
-async function discord(path,token,options={}) {
- const r=await fetch("https://discord.com/api/v10"+path,{...options,headers:{"Authorization":"Bot "+token,"Content-Type":"application/json",...(options.headers||{})}});
- const raw=await r.text(); let d={}; try{d=raw?JSON.parse(raw):{}}catch{d={message:raw}}
- if(!r.ok) throw new Error(d.message||`Discord API returned ${r.status}`);
- return d;
-}
-async function crypt(text,keyText,mode="encrypt",payload="") {
- const raw=Uint8Array.from(atob(keyText),c=>c.charCodeAt(0));
- const key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,[mode]);
- if(mode==="encrypt"){
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const enc=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(text)));
-  const all=new Uint8Array(12+enc.length);all.set(iv);all.set(enc,12);
-  return btoa(String.fromCharCode(...all));
- }
- const all=Uint8Array.from(atob(payload),c=>c.charCodeAt(0));
- const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:all.slice(0,12)},key,all.slice(12));
- return new TextDecoder().decode(plain);
-}
-function b64url(bytes){
- return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-}
-async function signSession(env){
- const exp=Date.now()+7*24*60*60*1000;
- const payload=String(exp);
- const secret=Uint8Array.from(atob(env.ENCRYPTION_KEY),c=>c.charCodeAt(0));
- const key=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
- const sig=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(payload));
- return payload+"."+b64url(sig);
-}
-async function validSession(req,env){
- const cookie=req.headers.get("Cookie")||"";
- const value=cookie.split(";").map(x=>x.trim()).find(x=>x.startsWith("sharkdev_session="))?.slice("sharkdev_session=".length);
- if(!value)return false;
- const [payload,sig]=value.split(".");
- if(!payload||!sig||!/^\d+$/.test(payload)||Number(payload)<Date.now())return false;
- const secret=Uint8Array.from(atob(env.ENCRYPTION_KEY),c=>c.charCodeAt(0));
- const key=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["verify"]);
- const raw=Uint8Array.from(atob(sig.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-sig.length%4)%4)),c=>c.charCodeAt(0));
- return crypto.subtle.verify("HMAC",key,raw,new TextEncoder().encode(payload));
-}
-async function botToken(req,env){
- if(!await validSession(req,env)) throw new Error("Unauthorized");
- const row=await env.DB.prepare("SELECT token_enc FROM settings WHERE id=1").first();
- if(!row) throw new Error("Connect your bot first");
- return crypt("",env.ENCRYPTION_KEY,"decrypt",row.token_enc);
-}
-export default {async fetch(req,env){
- const url=new URL(req.url),p=url.pathname;
- try{
-  if(p.startsWith("/api/")){
-   if(p==="/api/connect"&&req.method==="POST"){
-    const {botToken}=await req.json();
-    if(!botToken?.trim())return json({error:"Enter a bot token"},400);
-    const cleanToken=botToken.trim();
-    const me=await discord("/users/@me",cleanToken);
-    const existing=await env.DB.prepare("SELECT token_enc FROM settings WHERE id=1").first();
-    if(existing){
-     const savedToken=await crypt("",env.ENCRYPTION_KEY,"decrypt",existing.token_enc);
-     if(savedToken!==cleanToken)return json({error:"This dashboard is already connected to a different bot. Use the original bot token."},401);
-    }else{
-     const enc=await crypt(cleanToken,env.ENCRYPTION_KEY);
-     await env.DB.prepare("INSERT INTO settings(id,token_enc) VALUES(1,?)").bind(enc).run();
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
+  status,
+  headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra }
+});
+
+async function discord(path, token, options = {}) {
+  const response = await fetch("https://discord.com/api/v10" + path, {
+    ...options,
+    headers: {
+      Authorization: "Bot " + token,
+      "Content-Type": "application/json",
+      ...(options.headers || {})
     }
-    const session=await signSession(env);
-    return new Response(JSON.stringify({ok:true,bot:{id:me.id,username:me.username,avatar:me.avatar}}),{headers:{"Content-Type":"application/json","Cache-Control":"no-store","Set-Cookie":`sharkdev_session=${session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800`}});
-   }
-   if(p==="/api/logout"&&req.method==="POST")return new Response(JSON.stringify({ok:true}),{headers:{"Content-Type":"application/json","Set-Cookie":"sharkdev_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"}});
-   if(p==="/api/sync/guilds"&&req.method==="POST"){
-    if(req.headers.get("X-Bridge-Secret")!==env.BRIDGE_SECRET)return json({error:"Unauthorized bridge"},401);
-    const {guilds=[]}=await req.json();
-    const batch=guilds.map(g=>env.DB.prepare("INSERT INTO guilds(id,name,icon,member_count) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,icon=excluded.icon,member_count=excluded.member_count").bind(g.id,g.name||"Unknown server",g.icon||null,g.member_count||null));
-    if(batch.length)await env.DB.batch(batch);
-    const ids=guilds.map(g=>g.id);
-    if(ids.length)await env.DB.prepare(`DELETE FROM guilds WHERE id NOT IN (${ids.map(()=>"?").join(",")})`).bind(...ids).run();
-    else await env.DB.prepare("DELETE FROM guilds").run();
-    return json({ok:true,count:guilds.length});
-   }
-   const token=await botToken(req,env);
-   if(p==="/api/status")return json({ok:true,bot:await discord("/users/@me",token)});
-   if(p==="/api/guilds"){
-    const {results=[]}=await env.DB.prepare("SELECT id,name,icon,member_count FROM guilds ORDER BY name COLLATE NOCASE").all();
-    return json(results);
-   }
-   if(p==="/api/dms")return json(await discord("/users/@me/channels",token));
-   let m=p.match(/^\/api\/guilds\/(\d+)\/channels$/);
-   if(m)return json(await discord(`/guilds/${m[1]}/channels`,token));
-   m=p.match(/^\/api\/channels\/(\d+)\/messages$/);
-   if(m&&req.method==="GET"){
-    const limit=Math.min(100,Math.max(1,Number(url.searchParams.get("limit")||50)));
-    return json(await discord(`/channels/${m[1]}/messages?limit=${limit}`,token));
-   }
-   if(m&&req.method==="POST"){
-    const {content}=await req.json();
-    if(!content?.trim())return json({error:"Message is empty"},400);
-    return json(await discord(`/channels/${m[1]}/messages`,token,{method:"POST",body:JSON.stringify({content:content.trim()})}));
-   }
-   m=p.match(/^\/api\/channels\/(\d+)$/);
-   if(m)return json(await discord(`/channels/${m[1]}`,token));
-   return json({error:"API route not found"},404);
+  });
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { message: raw }; }
+  if (!response.ok) throw new Error(data.message || ("Discord API returned " + response.status));
+  return data;
+}
+
+async function crypt(text, keyText, mode = "encrypt", payload = "") {
+  const raw = Uint8Array.from(atob(keyText), c => c.charCodeAt(0));
+  if (raw.length !== 32) throw new Error("ENCRYPTION_KEY must decode to 32 bytes");
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, [mode]);
+  if (mode === "encrypt") {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = new Uint8Array(await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv }, key, new TextEncoder().encode(text)
+    ));
+    const all = new Uint8Array(12 + encrypted.length);
+    all.set(iv);
+    all.set(encrypted, 12);
+    return btoa(String.fromCharCode(...all));
   }
-  return env.ASSETS.fetch(req);
- }catch(e){return json({error:e.message||"Server error"},e.message==="Unauthorized"?401:400)}
-}};
+  const all = Uint8Array.from(atob(payload), c => c.charCodeAt(0));
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: all.slice(0, 12) }, key, all.slice(12)
+  );
+  return new TextDecoder().decode(plain);
+}
+
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function signSession(env) {
+  const payload = String(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const secret = Uint8Array.from(atob(env.ENCRYPTION_KEY), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return payload + "." + base64url(signature);
+}
+
+async function validSession(req, env) {
+  try {
+    const cookie = req.headers.get("Cookie") || "";
+    const value = cookie.split(";").map(x => x.trim())
+      .find(x => x.startsWith("sharkdev_session="))?.slice("sharkdev_session=".length);
+    if (!value) return false;
+    const parts = value.split(".");
+    const payload = parts[0], signature = parts[1];
+    if (!payload || !signature || !/^\d+$/.test(payload) || Number(payload) < Date.now()) return false;
+    const secret = Uint8Array.from(atob(env.ENCRYPTION_KEY), c => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const normalized = signature.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - signature.length % 4) % 4);
+    const raw = Uint8Array.from(atob(normalized), c => c.charCodeAt(0));
+    return await crypto.subtle.verify("HMAC", key, raw, new TextEncoder().encode(payload));
+  } catch { return false; }
+}
+
+async function getBotToken(req, env) {
+  if (!(await validSession(req, env))) throw new Error("Unauthorized");
+  const row = await env.DB.prepare("SELECT token_enc FROM settings WHERE id=1").first();
+  if (!row) throw new Error("Connect your bot first");
+  return crypt("", env.ENCRYPTION_KEY, "decrypt", row.token_enc);
+}
+
+export class DiscordGateway {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.socket = null;
+    this.heartbeatTimer = null;
+    this.reconnectTimer = null;
+    this.heartbeatAck = true;
+    this.sequence = null;
+    this.sessionId = null;
+    this.resumeUrl = null;
+    this.token = null;
+    this.connecting = false;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/start" && request.method === "POST") {
+      const body = await request.json();
+      if (!body.token) return json({ error: "Missing bot token" }, 400);
+      this.token = body.token;
+      await this.ctx.storage.put("token_enc", await crypt(this.token, this.env.ENCRYPTION_KEY));
+      await this.connect();
+      return json({ ok: true, message: "Gateway connection starting" });
+    }
+    if (url.pathname === "/status") {
+      const count = await this.env.DB.prepare("SELECT COUNT(*) AS count FROM guilds").first();
+      return json({
+        connected: !!this.socket && this.socket.readyState === WebSocket.OPEN,
+        guildCount: count?.count || 0,
+        sessionReady: !!this.sessionId
+      });
+    }
+    return json({ error: "Not found" }, 404);
+  }
+
+  async loadToken() {
+    if (this.token) return this.token;
+    const encrypted = await this.ctx.storage.get("token_enc");
+    if (!encrypted) throw new Error("No bot token stored in Gateway");
+    this.token = await crypt("", this.env.ENCRYPTION_KEY, "decrypt", encrypted);
+    return this.token;
+  }
+
+  async connect() {
+    if (this.connecting) return;
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) return;
+    this.connecting = true;
+    try {
+      const token = await this.loadToken();
+      const gateway = await discord("/gateway/bot", token);
+      const base = this.resumeUrl || gateway.url;
+      const separator = base.includes("?") ? "&" : "?";
+      const ws = new WebSocket(base + separator + "v=10&encoding=json");
+      this.socket = ws;
+      ws.addEventListener("open", () => { this.connecting = false; });
+      ws.addEventListener("message", event => {
+        this.handleGatewayMessage(event.data).catch(error => console.error("Gateway message:", error));
+      });
+      ws.addEventListener("close", () => {
+        this.connecting = false;
+        this.stopHeartbeat();
+        this.scheduleReconnect(5000);
+      });
+      ws.addEventListener("error", () => {
+        this.connecting = false;
+        this.stopHeartbeat();
+        try { ws.close(); } catch {}
+      });
+    } catch (error) {
+      this.connecting = false;
+      console.error("Gateway connect failed:", error);
+      this.scheduleReconnect(10000);
+      throw error;
+    }
+  }
+
+  async handleGatewayMessage(raw) {
+    const packet = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
+    if (packet.s !== null && packet.s !== undefined) this.sequence = packet.s;
+
+    if (packet.op === 10) {
+      const interval = packet.d.heartbeat_interval;
+      this.startHeartbeat(interval);
+      const token = await this.loadToken();
+      if (this.sessionId && this.sequence !== null && this.resumeUrl) {
+        this.send({
+          op: 6,
+          d: { token, session_id: this.sessionId, seq: this.sequence }
+        });
+      } else {
+        this.send({
+          op: 2,
+          d: {
+            token,
+            intents: 1,
+            properties: { os: "cloudflare", browser: "sharkdev-dashboard", device: "sharkdev-dashboard" }
+          }
+        });
+      }
+      return;
+    }
+
+    if (packet.op === 11) {
+      this.heartbeatAck = true;
+      return;
+    }
+
+    if (packet.op === 1) {
+      this.send({ op: 1, d: this.sequence });
+      return;
+    }
+
+    if (packet.op === 7) {
+      try { this.socket?.close(); } catch {}
+      this.scheduleReconnect(1000);
+      return;
+    }
+
+    if (packet.op === 9) {
+      this.sessionId = null;
+      this.sequence = null;
+      const delay = 1000 + Math.floor(Math.random() * 4000);
+      try { this.socket?.close(); } catch {}
+      this.scheduleReconnect(delay);
+      return;
+    }
+
+    if (packet.op !== 0) return;
+
+    if (packet.t === "READY") {
+      this.sessionId = packet.d.session_id;
+      this.resumeUrl = packet.d.resume_gateway_url;
+      const guilds = packet.d.guilds || [];
+      console.log("Discord Gateway READY; waiting for guild availability:", guilds.length);
+      return;
+    }
+
+    if (packet.t === "GUILD_CREATE") {
+      const guild = packet.d;
+      await this.env.DB.prepare(
+        "INSERT INTO guilds(id,name,icon,member_count) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,icon=excluded.icon,member_count=excluded.member_count"
+      ).bind(
+        guild.id,
+        guild.name || "Unknown server",
+        guild.icon || null,
+        guild.member_count || null
+      ).run();
+      return;
+    }
+
+    if (packet.t === "GUILD_DELETE" && packet.d && !packet.d.unavailable) {
+      await this.env.DB.prepare("DELETE FROM guilds WHERE id=?").bind(packet.d.id).run();
+    }
+  }
+
+  send(payload) {
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify(payload));
+    }
+  }
+
+  startHeartbeat(interval) {
+    this.stopHeartbeat();
+    this.heartbeatAck = true;
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.heartbeatAck) {
+        try { this.socket?.close(); } catch {}
+        return;
+      }
+      this.heartbeatAck = false;
+      this.send({ op: 1, d: this.sequence });
+    }, interval);
+  }
+
+  stopHeartbeat() {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
+  scheduleReconnect(delay) {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect().catch(error => console.error("Gateway reconnect:", error));
+    }, delay);
+  }
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    try {
+      if (!path.startsWith("/api/")) return env.ASSETS.fetch(req);
+
+      if (path === "/api/connect" && req.method === "POST") {
+        const { botToken } = await req.json();
+        if (!botToken?.trim()) return json({ error: "Enter a bot token" }, 400);
+        const cleanToken = botToken.trim();
+        const me = await discord("/users/@me", cleanToken);
+        const encrypted = await crypt(cleanToken, env.ENCRYPTION_KEY);
+        await env.DB.prepare(
+          "INSERT INTO settings(id,token_enc) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET token_enc=excluded.token_enc"
+        ).bind(encrypted).run();
+        const session = await signSession(env);
+        return new Response(JSON.stringify({
+          ok: true,
+          bot: { id: me.id, username: me.username, avatar: me.avatar }
+        }), {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "Set-Cookie": "sharkdev_session=" + session + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800"
+          }
+        });
+      }
+
+      if (path === "/api/logout" && req.method === "POST") {
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: {
+            "Content-Type": "application/json",
+            "Set-Cookie": "sharkdev_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"
+          }
+        });
+      }
+
+      const token = await getBotToken(req, env);
+
+      if (path === "/api/gateway/start" && req.method === "POST") {
+        const id = env.GATEWAY.idFromName("main");
+        const stub = env.GATEWAY.get(id);
+        const response = await stub.fetch("https://gateway.internal/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token })
+        });
+        return new Response(await response.text(), {
+          status: response.status,
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+        });
+      }
+
+      if (path === "/api/gateway/status") {
+        const id = env.GATEWAY.idFromName("main");
+        const stub = env.GATEWAY.get(id);
+        const response = await stub.fetch("https://gateway.internal/status");
+        return new Response(await response.text(), {
+          status: response.status,
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+        });
+      }
+
+      if (path === "/api/status") return json({ ok: true, bot: await discord("/users/@me", token) });
+
+      if (path === "/api/guilds") {
+        const { results = [] } = await env.DB.prepare(
+          "SELECT id,name,icon,member_count FROM guilds ORDER BY name COLLATE NOCASE"
+        ).all();
+        return json(results);
+      }
+
+      if (path === "/api/dms") return json(await discord("/users/@me/channels", token));
+
+      let match = path.match(/^\/api\/guilds\/(\d+)\/channels$/);
+      if (match) return json(await discord("/guilds/" + match[1] + "/channels", token));
+
+      match = path.match(/^\/api\/channels\/(\d+)\/messages$/);
+      if (match && req.method === "GET") {
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
+        return json(await discord("/channels/" + match[1] + "/messages?limit=" + limit, token));
+      }
+      if (match && req.method === "POST") {
+        const { content } = await req.json();
+        if (!content?.trim()) return json({ error: "Message is empty" }, 400);
+        return json(await discord("/channels/" + match[1] + "/messages", token, {
+          method: "POST",
+          body: JSON.stringify({ content: content.trim() })
+        }));
+      }
+
+      match = path.match(/^\/api\/channels\/(\d+)$/);
+      if (match) return json(await discord("/channels/" + match[1], token));
+
+      return json({ error: "API route not found" }, 404);
+    } catch (error) {
+      return json(
+        { error: error.message || "Server error" },
+        error.message === "Unauthorized" ? 401 : 400
+      );
+    }
+  }
+};
