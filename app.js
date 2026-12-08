@@ -35,7 +35,6 @@ async function start(bot) {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   $("botName").textContent = bot.username || "BOT";
-  $("connectionText").textContent = "Connected";
   $("serverIcons").innerHTML = '<div class="empty-servers">Connecting to Discord…</div>';
 
   try {
