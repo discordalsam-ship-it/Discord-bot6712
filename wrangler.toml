@@ -1,0 +1,13 @@
+name = "sharkdev-discord-dashboard"
+main = "worker.js"
+compatibility_date = "2026-12-08"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sharkdev-discord-dashboard"
+database_id = "dbe21daa-81f5-4a8e-b384-4f25fa0c2c61"

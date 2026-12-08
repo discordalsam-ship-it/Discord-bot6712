@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS settings (
+ id INTEGER PRIMARY KEY CHECK (id = 1),
+ token_enc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS guilds (
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ icon TEXT,
+ member_count INTEGER
+);
