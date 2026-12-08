@@ -324,10 +324,28 @@ export default {
         if (!botToken?.trim()) return json({ error: "Enter a bot token" }, 400);
         const cleanToken = botToken.trim();
         const me = await discord("/users/@me", cleanToken);
-        const encrypted = await crypt(cleanToken, env.ENCRYPTION_KEY);
-        await env.DB.prepare(
-          "INSERT INTO settings(id,token_enc) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET token_enc=excluded.token_enc"
-        ).bind(encrypted).run();
+
+        // Pair this dashboard to its first bot token. Without a separate
+        // dashboard password, this prevents a stranger from replacing it
+        // with a different valid bot token.
+        const existing = await env.DB.prepare(
+          "SELECT token_enc FROM settings WHERE id=1"
+        ).first();
+
+        if (existing) {
+          const savedToken = await crypt("", env.ENCRYPTION_KEY, "decrypt", existing.token_enc);
+          if (savedToken !== cleanToken) {
+            return json({
+              error: "This dashboard is already paired with another bot. To replace it, remove the existing settings row from the D1 database first."
+            }, 403);
+          }
+        } else {
+          const encrypted = await crypt(cleanToken, env.ENCRYPTION_KEY);
+          await env.DB.prepare(
+            "INSERT INTO settings(id,token_enc) VALUES(1,?)"
+          ).bind(encrypted).run();
+        }
+
         const session = await signSession(env);
         return new Response(JSON.stringify({
           ok: true,
