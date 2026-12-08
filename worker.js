@@ -19,6 +19,33 @@ async function discord(path, token, options = {}) {
   return data;
 }
 
+async function listBotGuilds(token) {
+  const guilds = [];
+  let after = null;
+
+  // Discord returns up to 200 guilds per page. Continue with the last
+  // snowflake so larger bot accounts are not silently truncated.
+  for (let pageNumber = 0; pageNumber < 20; pageNumber++) {
+    let path = "/users/@me/guilds?limit=200";
+    if (after) path += "&after=" + encodeURIComponent(after);
+
+    const page = await discord(path, token);
+    if (!Array.isArray(page)) {
+      throw new Error("Discord returned an unexpected server list.");
+    }
+
+    guilds.push(...page);
+
+    if (page.length < 200) break;
+
+    const nextAfter = page[page.length - 1]?.id;
+    if (!nextAfter || nextAfter === after) break;
+    after = nextAfter;
+  }
+
+  return guilds;
+}
+
 async function crypt(text, keyText, mode = "encrypt", payload = "") {
   const raw = Uint8Array.from(atob(keyText), c => c.charCodeAt(0));
   if (raw.length !== 32) throw new Error("ENCRYPTION_KEY must decode to 32 bytes");
@@ -333,10 +360,10 @@ export default {
       if (path === "/api/status") return json({ ok: true, bot: await discord("/users/@me", token) });
 
       if (path === "/api/guilds") {
-        const { results = [] } = await env.DB.prepare(
-          "SELECT id,name,icon,member_count FROM guilds ORDER BY name COLLATE NOCASE"
-        ).all();
-        return json(results);
+        // Fetch the bot's real current server list from Discord, rather than
+        // relying on a separate Wispbyte bridge or a stale D1 cache.
+        const guilds = await listBotGuilds(token);
+        return json(guilds);
       }
 
       if (path === "/api/dms") return json(await discord("/users/@me/channels", token));
