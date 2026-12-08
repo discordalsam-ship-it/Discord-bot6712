@@ -9,6 +9,7 @@ let currentChannel = null;
 let messagePoll = null;
 let guildPoll = null;
 let guildRefreshPromise = null;
+let accountGeneration = 0;
 
 async function api(path, options = {}) {
   const headers = {
@@ -123,6 +124,7 @@ function updateAccountSwitcher(accounts, preferredId = activeBotId) {
   $("addBotToggle").textContent = botAccounts.length >= 4
     ? "4 accounts connected"
     : "+ Add bot account";
+  $("removeBotAccount").disabled = botAccounts.length <= 1;
 }
 
 $("accountSwitcher").addEventListener("change", switchBotAccount);
@@ -133,6 +135,8 @@ async function switchBotAccount() {
 
   activeBotId = selectedId;
   saveActiveBot();
+  accountGeneration++;
+  guildRefreshPromise = null;
 
   currentGuild = null;
   currentChannel = null;
@@ -163,10 +167,52 @@ $("addBotToggle").addEventListener("click", () => {
 });
 
 $("addBotCancel").addEventListener("click", closeAddBotPanel);
+$("removeBotAccount").addEventListener("click", removeSelectedBot);
 $("addBotConnect").addEventListener("click", addBotAccount);
 $("additionalBotToken").addEventListener("keydown", event => {
   if (event.key === "Enter") addBotAccount();
 });
+
+async function removeSelectedBot() {
+  if (!activeBotId || botAccounts.length <= 1) return;
+
+  const selected = botAccounts.find(account => account.bot_id === activeBotId);
+  const name = selected?.username || "this bot";
+  if (!confirm("Remove " + name + " from this dashboard?")) return;
+
+  const button = $("removeBotAccount");
+  setButtonBusy(button, true, "Removing…");
+
+  try {
+    const result = await api("/accounts/" + encodeURIComponent(activeBotId), {
+      method: "DELETE"
+    });
+
+    botAccounts = result.accounts || [];
+    activeBotId = botAccounts[0]?.bot_id || null;
+    saveActiveBot();
+    accountGeneration++;
+    guildRefreshPromise = null;
+    currentGuild = null;
+    currentChannel = null;
+    clearInterval(messagePoll);
+
+    const data = await api("/status");
+    $("botName").textContent = data.bot.username || "Discord bot";
+    updateAccountSwitcher(data.accounts || botAccounts, data.bot.id);
+    $("serverName").textContent = "Select a server";
+    $("channelList").textContent = "Select a server to load its channels.";
+    $("welcome").classList.remove("hidden");
+    $("messages").classList.add("hidden");
+    $("composer").classList.add("hidden");
+    await refreshGuilds();
+  } catch (error) {
+    alert("Could not remove bot: " + error.message);
+  } finally {
+    button.disabled = botAccounts.length <= 1;
+    button.textContent = "Remove selected bot";
+  }
+}
 
 function closeAddBotPanel() {
   $("additionalBotToken").value = "";
@@ -204,13 +250,17 @@ async function addBotAccount() {
 async function refreshGuilds() {
   if (guildRefreshPromise) return guildRefreshPromise;
 
-  guildRefreshPromise = (async () => {
+  const generation = accountGeneration;
+  let pending;
+
+  pending = (async () => {
     $("refreshServers").disabled = true;
     $("refreshServers").textContent = "Refreshing…";
-    $("serverInfo").textContent = "Loading servers for " + ( $("botName").textContent || "this bot") + "…";
+    $("serverInfo").textContent = "Loading servers for " + ($("botName").textContent || "this bot") + "…";
 
     try {
       const result = await api("/guilds");
+      if (generation !== accountGeneration) return;
       if (!Array.isArray(result)) throw new Error("Discord returned an unexpected server list.");
 
       guilds = result;
@@ -228,6 +278,7 @@ async function refreshGuilds() {
         clearInterval(messagePoll);
       }
     } catch (error) {
+      if (generation !== accountGeneration) return;
       $("serverInfo").textContent = "Could not load servers: " + error.message;
       $("serverIcons").innerHTML = "";
       const message = document.createElement("div");
@@ -238,13 +289,16 @@ async function refreshGuilds() {
         : error.message;
       $("serverIcons").append(message);
     } finally {
-      $("refreshServers").disabled = false;
-      $("refreshServers").textContent = "Refresh servers";
-      guildRefreshPromise = null;
+      if (generation === accountGeneration) {
+        $("refreshServers").disabled = false;
+        $("refreshServers").textContent = "Refresh servers";
+      }
+      if (guildRefreshPromise === pending) guildRefreshPromise = null;
     }
   })();
 
-  return guildRefreshPromise;
+  guildRefreshPromise = pending;
+  return pending;
 }
 
 function renderGuilds() {
