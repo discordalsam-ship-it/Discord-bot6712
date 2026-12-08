@@ -1,12 +1,209 @@
-const $=id=>document.getElementById(id);let guilds=[],currentGuild=null,currentChannel=null,poll=null,channels=[];
-async function api(path,opts={}){const r=await fetch("/api"+path,{...opts,credentials:"same-origin",headers:{"Content-Type":"application/json",...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
-$("connect").onclick=async()=>{const t=$("botToken").value;$("loginError").textContent="Connecting…";try{const r=await fetch("/api/connect",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({botToken:t})});const d=await r.json();if(!r.ok)throw Error(d.error);$("botToken").value="";await start(d.bot)}catch(e){$("loginError").textContent=e.message}};
-async function start(bot){$("login").classList.add("hidden");$("app").classList.remove("hidden");$("botName").textContent=bot.username||"BOT";try{guilds=await api("/guilds");renderGuilds();renderDMs()}catch(e){alert(e.message)}}
-function renderGuilds(){$("serverIcons").innerHTML="";guilds.forEach(g=>{const el=document.createElement("div");el.className="server";el.title=g.name;el.textContent=(g.name||"?").slice(0,1).toUpperCase();el.onclick=()=>openGuild(g);$("serverIcons").append(el)})}
-function renderDMs(){$("dmList").innerHTML="";api("/dms").then(d=>d.forEach(ch=>{const el=document.createElement("div");el.className="channel";el.innerHTML='<span class="hash">＠</span><span>'+(ch.name||"Direct Message")+'</span>';el.onclick=()=>openChannel(ch.id,ch.name||"Direct Message");$("dmList").append(el)})).catch(()=>{})}
-async function openGuild(g){currentGuild=g;currentChannel=null;$("serverName").textContent=g.name;$("serverInfo").textContent=g.name+" • "+(g.owner?"Owner":"Bot member");document.querySelectorAll("#serverIcons .server").forEach(x=>x.classList.remove("selected"));try{channels=await api(`/guilds/${g.id}/channels`);$("channelList").innerHTML="";channels.filter(c=>c.type===0||c.type===5||c.type===15).sort((a,b)=>(a.position||0)-(b.position||0)).forEach(c=>{const el=document.createElement("div");el.className="channel";el.innerHTML='<span class="hash">#</span><span></span>';el.lastChild.textContent=c.name;el.onclick=()=>openChannel(c.id,c.name,el);$("channelList").append(el)})}catch(e){$("channelList").textContent=e.message}}
-async function openChannel(id,name,el){currentChannel=id;$("channelName").textContent=name;$("welcome").classList.add("hidden");$("messages").classList.remove("hidden");$("composer").classList.remove("hidden");$("messageInput").placeholder="Message #"+name;document.querySelectorAll(".channel").forEach(x=>x.classList.remove("active"));if(el)el.classList.add("active");await loadMessages();clearInterval(poll);poll=setInterval(loadMessages,5000)}
-async function loadMessages(){if(!currentChannel)return;try{const data=await api(`/channels/${currentChannel}/messages?limit=60`);const box=$("messages"),atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<100;box.innerHTML="";data.reverse().forEach(m=>{const row=document.createElement("div");row.className="message";const av=document.createElement("div");av.className="avatar";av.textContent=(m.author.username||"?").slice(0,1).toUpperCase();const body=document.createElement("div");body.className="message-body";const head=document.createElement("div");head.className="message-head";const b=document.createElement("b");b.textContent=m.author.username;const time=document.createElement("small");time.textContent=new Date(m.timestamp).toLocaleString();head.append(b,time);const content=document.createElement("div");content.className="message-content";content.textContent=m.content||"[attachment / embed]";body.append(head,content);row.append(av,body);box.append(row)});if(atBottom)box.scrollTop=box.scrollHeight}catch(e){console.error(e)}}
-$("composer").onsubmit=async e=>{e.preventDefault();const input=$("messageInput"),content=input.value.trim();if(!content||!currentChannel)return;input.value="";try{await api(`/channels/${currentChannel}/messages`,{method:"POST",body:JSON.stringify({content})});await loadMessages()}catch(err){alert(err.message);input.value=content}};
-$("logout").onclick=async()=>{await fetch("/api/logout",{method:"POST",credentials:"same-origin"});location.reload()};
-(async()=>{try{const d=await api("/status");await start(d.bot)}catch{}})();
+const $ = id => document.getElementById(id);
+let guilds = [], currentGuild = null, currentChannel = null, poll = null, guildPoll = null, channels = [];
+
+async function api(path, options = {}) {
+  const response = await fetch("/api" + path, {
+    ...options,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+
+$("connect").onclick = async () => {
+  const token = $("botToken").value.trim();
+  $("loginError").textContent = "Connecting…";
+  try {
+    const response = await fetch("/api/connect", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botToken: token })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Connection failed");
+    $("botToken").value = "";
+    await start(data.bot);
+  } catch (error) {
+    $("loginError").textContent = error.message;
+  }
+};
+
+async function start(bot) {
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("botName").textContent = bot.username || "BOT";
+  $("connectionText").textContent = "Connected";
+  $("serverIcons").innerHTML = '<div class="empty-servers">Connecting to Discord…</div>';
+
+  try {
+    await api("/gateway/start", { method: "POST", body: "{}" });
+  } catch (error) {
+    $("serverIcons").innerHTML = '<div class="empty-servers">Gateway: ' + escapeHtml(error.message) + '</div>';
+  }
+
+  await refreshGuilds();
+  clearInterval(guildPoll);
+  guildPoll = setInterval(refreshGuilds, 5000);
+  renderDMs();
+}
+
+async function refreshGuilds() {
+  try {
+    const latest = await api("/guilds");
+    guilds = latest;
+    renderGuilds();
+  } catch (error) {
+    $("serverIcons").innerHTML = '<div class="empty-servers">' + escapeHtml(error.message) + '</div>';
+  }
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+
+function renderGuilds() {
+  $("serverIcons").innerHTML = "";
+  if (!guilds.length) {
+    $("serverIcons").innerHTML = '<div class="empty-servers">Waiting for servers…</div>';
+    return;
+  }
+  guilds.forEach(guild => {
+    const element = document.createElement("div");
+    element.className = "server";
+    element.title = guild.name;
+    element.textContent = (guild.name || "?").slice(0, 1).toUpperCase();
+    element.onclick = () => openGuild(guild);
+    $("serverIcons").append(element);
+  });
+}
+
+function renderDMs() {
+  $("dmList").innerHTML = "";
+  api("/dms").then(items => items.forEach(channel => {
+    const element = document.createElement("div");
+    element.className = "channel";
+    const icon = document.createElement("span");
+    icon.className = "hash";
+    icon.textContent = "＠";
+    const label = document.createElement("span");
+    label.textContent = channel.name || "Direct Message";
+    element.append(icon, label);
+    element.onclick = () => openChannel(channel.id, channel.name || "Direct Message");
+    $("dmList").append(element);
+  })).catch(() => {});
+}
+
+async function openGuild(guild) {
+  currentGuild = guild;
+  currentChannel = null;
+  $("serverName").textContent = guild.name;
+  $("serverInfo").textContent = guild.name;
+  $("channelList").textContent = "Loading channels…";
+  document.querySelectorAll("#serverIcons .server").forEach(element => element.classList.remove("selected"));
+  try {
+    channels = await api("/guilds/" + guild.id + "/channels");
+    $("channelList").innerHTML = "";
+    channels
+      .filter(channel => channel.type === 0 || channel.type === 5 || channel.type === 15)
+      .sort((a, b) => (a.position || 0) - (b.position || 0))
+      .forEach(channel => {
+        const element = document.createElement("div");
+        element.className = "channel";
+        const icon = document.createElement("span");
+        icon.className = "hash";
+        icon.textContent = "#";
+        const label = document.createElement("span");
+        label.textContent = channel.name;
+        element.append(icon, label);
+        element.onclick = () => openChannel(channel.id, channel.name, element);
+        $("channelList").append(element);
+      });
+    if (!$("channelList").children.length) $("channelList").textContent = "No accessible text channels.";
+  } catch (error) {
+    $("channelList").textContent = error.message;
+  }
+}
+
+async function openChannel(id, name, element) {
+  currentChannel = id;
+  $("channelName").textContent = name;
+  $("welcome").classList.add("hidden");
+  $("messages").classList.remove("hidden");
+  $("composer").classList.remove("hidden");
+  $("messageInput").placeholder = "Message #" + name;
+  document.querySelectorAll(".channel").forEach(item => item.classList.remove("active"));
+  if (element) element.classList.add("active");
+  await loadMessages();
+  clearInterval(poll);
+  poll = setInterval(loadMessages, 5000);
+}
+
+async function loadMessages() {
+  if (!currentChannel) return;
+  try {
+    const data = await api("/channels/" + currentChannel + "/messages?limit=60");
+    const box = $("messages");
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 100;
+    box.innerHTML = "";
+    data.reverse().forEach(message => {
+      const row = document.createElement("div");
+      row.className = "message";
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.textContent = (message.author.username || "?").slice(0, 1).toUpperCase();
+      const body = document.createElement("div");
+      body.className = "message-body";
+      const head = document.createElement("div");
+      head.className = "message-head";
+      const username = document.createElement("b");
+      username.textContent = message.author.username;
+      const time = document.createElement("small");
+      time.textContent = new Date(message.timestamp).toLocaleString();
+      head.append(username, time);
+      const content = document.createElement("div");
+      content.className = "message-content";
+      content.textContent = message.content || "[attachment / embed]";
+      body.append(head, content);
+      row.append(avatar, body);
+      box.append(row);
+    });
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+$("composer").onsubmit = async event => {
+  event.preventDefault();
+  const input = $("messageInput");
+  const content = input.value.trim();
+  if (!content || !currentChannel) return;
+  input.value = "";
+  try {
+    await api("/channels/" + currentChannel + "/messages", {
+      method: "POST",
+      body: JSON.stringify({ content })
+    });
+    await loadMessages();
+  } catch (error) {
+    alert(error.message);
+    input.value = content;
+  }
+};
+
+$("logout").onclick = async () => {
+  await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+  location.reload();
+};
+
+(async () => {
+  try {
+    const data = await api("/status");
+    await start(data.bot);
+  } catch {}
+})();
