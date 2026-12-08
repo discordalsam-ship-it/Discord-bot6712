@@ -1,36 +1,65 @@
 # SHARKDEV Discord Dashboard
 
-A Cloudflare Worker dashboard that connects to a Discord bot using its bot token. It uses Cloudflare D1 to store the encrypted token and server metadata.
+A Discord bot dashboard hosted on Cloudflare Workers.
 
-## Important security notes
+## What it does
 
-- This version has no separate dashboard password. The first valid bot token establishes the connection; the Worker then uses a secure, HttpOnly session cookie.
-- Anyone who obtains the bot token can control the bot. Never commit bot tokens, `bridge-setup.txt`, encryption keys, or bridge secrets to GitHub.
-- Keep this GitHub repository **Private**.
-- This is a bot dashboard, not a personal Discord account client. It cannot show your personal inbox or servers where the bot is not installed.
+- Connects using a Discord **bot token** (no separate dashboard password).
+- Loads the servers that the connected bot has joined.
+- Loads text, announcement, forum, and thread channels in a selected server.
+- Reads the latest messages the bot is allowed to access.
+- Sends messages as the connected bot.
+- Stores the bot token encrypted in Cloudflare D1.
+- Uses a signed, HttpOnly session cookie after login.
 
-## Project contents
+This is a bot dashboard, not a personal Discord account client. It cannot show your personal Discord inbox or servers where the bot has not been added.
 
-- `worker.js` — API and Cloudflare Worker backend
-- `public/` — website HTML, CSS, and JavaScript
-- `wrangler.toml` — Worker, Assets, and D1 configuration
-- `schema.sql` — D1 database schema
-- `bridge.py` — optional sync bridge for an existing discord.py bot
-- `scripts/setup.mjs` — optional command-line setup helper
+## Cloudflare requirements
 
-## Deploying with Cloudflare + GitHub
+The Worker must have:
 
-1. Create a **Private** GitHub repository.
-2. Upload the contents of this folder to the repository root (not the enclosing folder).
-3. In Cloudflare, connect the repository to a Worker deployment and use `wrangler.toml` as the configuration.
-4. Add Worker secrets `ENCRYPTION_KEY` and `BRIDGE_SECRET` in the Cloudflare Worker settings. Generate secure random values; the encryption key must be 32 random bytes encoded as Base64.
-5. Ensure the D1 database binding is named `DB` and points to the database ID in `wrangler.toml`.
-6. Deploy the Worker with its Assets directory set to `public`.
+- D1 binding named `DB`, pointing to the database configured in `wrangler.toml`.
+- Assets binding named `ASSETS`, serving the `public/` directory.
+- Secret named `ENCRYPTION_KEY`: Base64 encoding of exactly 32 random bytes.
 
-The optional setup helper (`npm run setup`) uses Wrangler CLI and therefore requires Node.js and Terminal. It is not required when configuring the deployment through the Cloudflare dashboard.
+The separate `DASHBOARD_PASSWORD` and `BRIDGE_SECRET` are not used by the current direct-REST server-list flow. Do not put secrets in this repository.
 
-## Servers and channels
+The existing Durable Object binding is retained in `wrangler.toml` for deployment-history compatibility, but the current dashboard does not need to start a Gateway connection or a separately hosted bridge to load servers.
 
-The Discord Bot API does not provide a bot with a list of all its guilds through `/users/@me/guilds`. The included `bridge.py` syncs guilds from an existing discord.py bot. Without that bridge or another server-list source, the server list will be empty. The bridge requires a small integration in the bot's running environment. If you do not want to change the bot on Wispbyte, the bridge cannot be installed there.
+## Discord permissions
 
-The dashboard only accesses servers and channels where the bot is installed and has permission. Bot DMs are not the same as your personal Discord inbox.
+The bot must be added to each server you want to manage.
+
+For reading messages, give the bot at least:
+
+- View Channels
+- Read Message History
+
+For sending messages, also give it:
+
+- Send Messages
+
+Channel-specific permission overwrites can still deny access even when the bot has server-level permissions. Discord API errors are shown in the dashboard when access is denied.
+
+## How the server list works
+
+The Worker calls Discord's `GET /users/@me/guilds` endpoint using the bot token and returns the servers for that bot. It does not depend on a Wispbyte process, `bridge.py`, or a manually populated D1 guild cache. Discord documents the current-user guild list and its pagination parameters in the User Resource reference.
+
+## Repository layout
+
+- `worker.js` — Cloudflare Worker API
+- `public/index.html` — dashboard page
+- `public/app.js` — dashboard behavior
+- `public/style.css` — dashboard styling
+- `wrangler.toml` — Cloudflare Worker, Assets, D1, and existing Durable Object configuration
+- `schema.sql` — D1 schema
+
+Root-level copies of the website files are kept in sync for convenience. Cloudflare serves the copies in `public/`.
+
+## Validation
+
+Run `npm test` to check JavaScript syntax. A GitHub Actions workflow runs the same checks and a Wrangler dry-run on pushes and pull requests.
+
+## Security
+
+Treat your bot token and `ENCRYPTION_KEY` like passwords. Anyone with the bot token can act as the bot within its permissions. Keep this repository private and never paste tokens or Cloudflare secrets into chats, source files, screenshots, or commits.
