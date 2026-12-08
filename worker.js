@@ -4,19 +4,38 @@ const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(dat
 });
 
 async function discord(path, token, options = {}) {
-  const response = await fetch("https://discord.com/api/v10" + path, {
-    ...options,
-    headers: {
-      Authorization: "Bot " + token,
-      "Content-Type": "application/json",
-      ...(options.headers || {})
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await fetch("https://discord.com/api/v10" + path, {
+      ...options,
+      headers: {
+        Authorization: "Bot " + token,
+        "Content-Type": "application/json",
+        ...(options.headers || {})
+      }
+    });
+
+    const raw = await response.text();
+    let data = {};
+    try { data = raw ? JSON.parse(raw) : {}; } catch { data = { message: raw }; }
+
+    if (response.status === 429 && attempt < 2) {
+      const retryAfter = Number(data.retry_after || response.headers.get("Retry-After") || 1);
+      const waitMs = Math.max(250, Math.min(10000, Math.ceil(retryAfter * 1000)));
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+      continue;
     }
-  });
-  const raw = await response.text();
-  let data = {};
-  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { message: raw }; }
-  if (!response.ok) throw new Error(data.message || ("Discord API returned " + response.status));
-  return data;
+
+    if (!response.ok) {
+      const error = new Error(data.message || ("Discord API returned " + response.status));
+      error.discordStatus = response.status;
+      error.discordCode = data.code || null;
+      throw error;
+    }
+
+    return data;
+  }
+
+  throw new Error("Discord rate limit retry limit reached. Try again shortly.");
 }
 
 async function listBotGuilds(token) {
@@ -390,10 +409,12 @@ export default {
 
       return json({ error: "API route not found" }, 404);
     } catch (error) {
-      return json(
-        { error: error.message || "Server error" },
-        error.message === "Unauthorized" ? 401 : 400
-      );
+      const status = error.discordStatus || (error.message === "Unauthorized" ? 401 : 400);
+      return json({
+        error: error.message || "Server error",
+        discordStatus: error.discordStatus || null,
+        discordCode: error.discordCode || null
+      }, status);
     }
   }
 };
